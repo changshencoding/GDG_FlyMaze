@@ -1,13 +1,18 @@
 """Procedural maze generator: the same seed always gives the same map.
 
-Maps are one-cell-wide corridors that satisfy every rule of the map editor
-(``GridMapSpec``): a main route with turns, optional dead-end branches, and an
+Maps are one-cell-wide corridors with a main route, optional dead-end branches, and an
 optional loop (a detour that runs parallel to a straight stretch of the route).
+
+Every map is checked with the map editor's own rules before it is kept (see
+``_normalise``): ``GridMapSpec.from_dict`` in ``custom_maps.py`` is the same check that
+``python -m flymaze.map_editor --check`` runs. A map that breaks any rule is thrown away.
 
 Command line:
     uv run python -m flymaze.procedural_maps --seed 1 --count 5 --preview
     uv run python -m flymaze.procedural_maps --seed 1 --count 5 --output maps/preview
 """
+
+# ruff: noqa: RUF001, RUF003  (Chinese output uses full-width punctuation)
 
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ import math
 import random
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -32,15 +38,15 @@ CELL_MM = 10
 class GeneratorConfig:
     """Difficulty knobs. Lengths count corridor cells (1 cell = 10 mm)."""
 
-    min_route_cells: int = 6
-    max_route_cells: int = 14
+    min_route_cells: int = 6  # 最短路線最少 6 格（60 mm）
+    max_route_cells: int = 14  # 最多 14 格（140 mm）
     min_turns: int = 2
     max_dead_ends: int = 3
     min_dead_end_cells: int = 1
     max_dead_end_cells: int = 4
     loop_probability: float = 0.3
-    max_size: int = 12
-    mm_per_second: float = 7.0
+    max_size: int = 12  # 地圖最大 12×12（地圖編輯器的限制）
+    mm_per_second: float = 7.0  # 時限 = 路線 ÷ 7 + 2 秒
     extra_seconds: float = 2.0
     max_attempts: int = 5000
 
@@ -183,6 +189,8 @@ def _normalise(
         "cells": [list(c) for c in shifted],
         "timeout_seconds": 1.0,
     }
+    # 合法性檢查：GridMapSpec.from_dict 就是地圖編輯器 `map_editor --check` 用的同一套規則
+    # （custom_maps.py）。不合規則的地圖在這裡會丟出 ValueError，直接丟掉、重新產生。
     try:
         spec = GridMapSpec.from_dict(data)
     except ValueError:
@@ -246,35 +254,98 @@ def generate_map(
 
 
 def describe(data: dict[str, Any]) -> dict[str, int]:
+    """Numbers that describe one map (used by the preview and the batch summary)."""
+
     spec = GridMapSpec.from_dict(data)
     route = spec.shortest_path()
     edges = sum(
         1 for x, y in spec.cells for n in ((x + 1, y), (x, y + 1)) if n in spec.cells
     )
+    tips = sum(
+        1 for c in spec.cells
+        if c not in (spec.start, spec.food) and sum(n in spec.cells for n in _neighbors(c)) == 1
+    )
     return {
         "route_mm": (len(route) - 1) * CELL_MM,
         "turns": _turns(route),
         "off_route_cells": len(spec.cells) - len(route),
+        "dead_ends": tips,
         "loops": edges - len(spec.cells) + 1,
     }
 
 
+ARROWS = {(1, 0): "→", (-1, 0): "←", (0, 1): "↑", (0, -1): "↓"}
+LEGEND = "圖例：S 起點　F 食物　→↑←↓ 最短路線　○ 其他走廊（死路或繞路）　██ 牆"
+
+
 def render_ascii(data: dict[str, Any]) -> str:
-    """S=start F=food *=shortest route o=other corridor .=wall"""
+    """Draw the map: S start, F food, arrows = shortest route, ○ other corridor, ██ wall."""
 
     spec = GridMapSpec.from_dict(data)
-    route = set(spec.shortest_path())
+    route = spec.shortest_path()
+    step_of = {a: ARROWS[(b[0] - a[0], b[1] - a[1])] for a, b in pairwise(route)}
     rows = []
     for y in range(spec.height - 1, -1, -1):
         marks = []
         for x in range(spec.width):
             cell = (x, y)
             marks.append(
-                "S" if cell == spec.start else "F" if cell == spec.food
-                else "*" if cell in route else "o" if cell in spec.cells else "."
+                "S " if cell == spec.start else "F " if cell == spec.food
+                else step_of[cell] + " " if cell in step_of
+                else "○ " if cell in spec.cells else "██"
             )
-        rows.append(f"y{y:<2} " + " ".join(marks))
+        rows.append(f"{y:>4}  " + " ".join(marks))
+    rows.append("  y↑  " + " ".join(f"{x:<2}" for x in range(spec.width)) + " x→")
     return "\n".join(rows)
+
+
+def headline(data: dict[str, Any]) -> str:
+    info = describe(data)
+    return (
+        f"{data['map_id']}  路線 {info['route_mm']} mm｜轉彎 {info['turns']}｜"
+        f"死路 {info['dead_ends']}｜環狀 {info['loops']}｜"
+        f"大小 {data['width']}×{data['height']}｜時限 {data['timeout_seconds']:.0f} 秒"
+    )
+
+
+def summarize_batch(maps: Sequence[dict[str, Any]]) -> str:
+    """Batch overview: ranges, a route-length histogram and duplicate shapes."""
+
+    if not maps:
+        return "（沒有地圖）"
+    infos = [describe(m) for m in maps]
+
+    def span(key: str) -> str:
+        values = [i[key] for i in infos]
+        return f"{min(values)}～{max(values)}（平均 {sum(values) / len(values):.1f}）"
+
+    lines = [
+        f"共 {len(maps)} 張地圖",
+        f"  路線長度 mm：{span('route_mm')}",
+        f"  轉彎數　　：{span('turns')}",
+        f"  死路數　　：{span('dead_ends')}",
+        f"  有環狀路線：{sum(i['loops'] > 0 for i in infos)} 張",
+        "  路線長度分布（每 20 mm 一格，# 越多代表越多張）：",
+    ]
+    buckets: dict[int, int] = {}
+    for i in infos:
+        buckets[i["route_mm"] // 20 * 20] = buckets.get(i["route_mm"] // 20 * 20, 0) + 1
+    for low in range(min(buckets), max(buckets) + 20, 20):
+        count = buckets.get(low, 0)
+        lines.append(f"    {low:>3}–{low + 19:<3} mm {'#' * count}{' ' if count else ''}{count}")
+    seen: dict[Shape, str] = {}
+    duplicates = []
+    for m in maps:
+        key = shape_key(m["cells"], m["start"], m["food"])
+        if key in seen:
+            duplicates.append(f"{m['map_id']} = {seen[key]}")
+        else:
+            seen[key] = m["map_id"]
+    lines.append(
+        "  轉向或鏡像後相同的地圖：沒有" if not duplicates
+        else "  轉向或鏡像後相同的地圖：" + "、".join(duplicates)
+    )
+    return "\n".join(lines)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -308,6 +379,20 @@ def config_from_args(args: argparse.Namespace) -> GeneratorConfig:
     )
 
 
+def write_overview(folder: Path) -> Path:
+    """Draw every map JSON in ``folder`` into ``folder/PREVIEW.txt`` (rebuilt each time)."""
+
+    maps = [json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))]
+    pictures = [headline(m) + "\n" + render_ascii(m) for m in maps]
+    overview = folder / "PREVIEW.txt"
+    overview.write_text(
+        f"{folder} 裡全部的地圖（共 {len(maps)} 張）\n{LEGEND}\n\n"
+        + "\n\n".join(pictures) + "\n\n" + summarize_batch(maps) + "\n",
+        encoding="utf-8",
+    )
+    return overview
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     config = config_from_args(args)
@@ -315,18 +400,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     output = Path(args.output) if args.output else None
     if output:
         output.mkdir(parents=True, exist_ok=True)
+    maps = []
     for seed in range(args.seed, args.seed + args.count):
         data = generate_map(seed, config, exclude)
-        info = describe(data)
-        print(
-            f"{data['map_id']}  route {info['route_mm']} mm  turns {info['turns']}  "
-            f"off-route cells {info['off_route_cells']}  loops {info['loops']}  "
-            f"timeout {data['timeout_seconds']:.0f} s"
-        )
+        maps.append(data)
         if args.preview:
-            print(render_ascii(data) + "\n")
+            print(headline(data) + "\n" + render_ascii(data) + "\n")
+        else:
+            print(headline(data))
         if output:
             (output / f"{data['map_id']}.json").write_text(json.dumps(data, indent=2) + "\n")
+    print(("" if args.preview else "\n") + "這次產生的地圖：" + summarize_batch(maps))
+    if args.preview:
+        print("\n" + LEGEND)
+    if output:
+        overview = write_overview(output)
+        print(f"\n已存到 {output}/。資料夾裡全部地圖的圖：{overview}")
     return 0
 
 

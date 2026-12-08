@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001  (Chinese output uses full-width punctuation)
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -86,3 +87,29 @@ def test_command_line_writes_valid_json(tmp_path: Path) -> None:
     ]
     for path in files:
         GridMapSpec.from_dict(json.loads(path.read_text()))
+
+
+def test_batch_seed_is_deterministic_and_writes_preview(tmp_path: Path) -> None:
+    assert main(["--seed", "5000", "--count", "40", "--output", str(tmp_path)]) == 0
+    batch_map = json.loads((tmp_path / "custom_proc_5026.json").read_text())
+    solo_map = generate_map(5026)
+    assert batch_map == solo_map
+    preview = (tmp_path / "PREVIEW.txt").read_text(encoding="utf-8")
+    assert preview.count("custom_proc_") >= 40
+
+
+def test_preview_covers_every_map_in_the_folder(tmp_path: Path) -> None:
+    assert main(["--seed", "0", "--count", "2", "--output", str(tmp_path)]) == 0
+    assert main(["--seed", "2", "--count", "3", "--output", str(tmp_path)]) == 0
+    preview = (tmp_path / "PREVIEW.txt").read_text(encoding="utf-8")
+    assert "共 5 張" in preview
+    for seed in range(5):
+        assert f"custom_proc_{seed} " in preview
+
+
+def test_generated_maps_pass_the_map_editor_check(tmp_path: Path) -> None:
+    from flymaze.custom_maps import read_grid_map
+
+    assert main(["--seed", "100", "--count", "20", "--output", str(tmp_path)]) == 0
+    for path in tmp_path.glob("*.json"):
+        assert read_grid_map(path).map_id == path.stem
