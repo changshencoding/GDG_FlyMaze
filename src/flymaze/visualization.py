@@ -35,18 +35,19 @@ def run_visual_review(
     agent = SB3AgentAdapter(PPO.load(model_path, device="cpu"))
     env = FlyMazeEnv(
         map_id,
+        use_map_timeout=False,
         visualize_odor=show_odor,
         odor_visual_stride=odor_stride,
         odor_visual_alpha=odor_alpha,
     )
-    observation, _ = env.reset(seed=seed)
+    observation, reset_info = env.reset(seed=seed)
     viewer_module = __import__("mujoco.viewer", fromlist=["launch_passive"])
     model = env.simulation.simulation.mj_model
     data = env.simulation.simulation.mj_data
     terminated = False
     truncated = False
     total_reward = 0.0
-    info: dict[str, object] = {"episode_steps": 0}
+    info: dict[str, object] = {**reset_info, "episode_steps": 0}
     try:
         with viewer_module.launch_passive(model, data) as viewer:
             min_x, max_x, min_y, max_y = env.map_definition.odor_bounds_mm
@@ -81,14 +82,22 @@ def run_visual_review(
                 while viewer.is_running() and perf_counter() < deadline:
                     viewer.sync()
                     sleep(0.05)
+    except KeyboardInterrupt:
+        pass
     finally:
-        env.close()
+        try:
+            scorecard = (
+                info["scorecard"] if terminated or truncated else env.scorecard("manual_stop")
+            )
+        finally:
+            env.close()
     steps_value = info.get("episode_steps", 0)
     if isinstance(steps_value, bool) or not isinstance(steps_value, int):
         raise TypeError("episode_steps must be an integer")
     return {
         "map_id": map_id,
         "agent": "ppo",
+        "scorecard": scorecard,
         "model_path": str(model_path),
         "seed": seed,
         "success": bool(info.get("success", False)),

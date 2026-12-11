@@ -20,3 +20,8 @@ def test_selected_ppo_checkpoint_keeps_held_out_seed_zero_behavior() -> None:
     assert result["success_role"] == "right_forefoot"
     assert result["steps"] == 17
     assert result["wall_contact_steps"] == 0
+    card = result["scorecard"]
+    assert card["outcome"] == "success"
+    assert 60 <= card["total"] <= 100
+    assert card["grade"] in {"A", "B", "C", "D"}
+    assert card["metrics"]["steps"] == result["steps"]
