@@ -71,39 +71,53 @@ uv run pytest -q
 
 `uv.lock` 已鎖定 MuJoCo、Gymnasium、Stable-Baselines3、NumPy 與 CPU PyTorch 的相容版本。請勿改用未記錄的 GPU wheel 進行正式比較。
 
-## 自訂地圖：原版使用者的安裝與訓練
+## 自訂地圖：下載、安裝與分享 A／B／C
 
-**前提：你已依本專案原本的步驟完成 Ubuntu/WSL2、Python 3.12、uv、FlyGym 與 PyTorch 環境安裝，專案位於 `~/GDG_FlyMaze`。** 只需下載擴充 ZIP 與要訓練的 JSON 地圖，沿用既有環境。
+**前提：你已依本專案的環境建置步驟完成 Ubuntu/WSL2、Python 3.12、uv、FlyGym 與 PyTorch 安裝，專案位於 `~/GDG_FlyMaze`。**
+
+### 下載檔案
 
 | 檔案 | 用途 |
 |---|---|
-| [FlyMaze_Map_Editor.zip](downloads/FlyMaze_Map_Editor.zip) | 首次安裝 JSON 地圖支援與編輯器 |
-| [custom_race_a.json](maps/custom_race_a.json) | 指定地圖 A：8×6 格、最短路線 110 mm |
-| [custom_raceb.json](maps/custom_raceb.json) | 指定地圖 B：10×8 格、最短路線 220 mm，含支路 |
+| [FlyMaze_Map_Sharing.zip](downloads/FlyMaze_Map_Sharing.zip) | 完整分享包：擴充 ZIP、A／B／C 地圖與操作說明 |
+| [FlyMaze_Map_Editor.zip](downloads/FlyMaze_Map_Editor.zip) | 單獨下載首次安裝用的 JSON 地圖支援與編輯器 |
+| [custom_race_a.json](maps/custom_race_a.json) | 地圖 A：8×6 格、最短中心路線 110 mm、限時 14 秒 |
+| [custom_raceb.json](maps/custom_raceb.json) | 地圖 B：10×8 格、最短中心路線 220 mm、限時 14 秒 |
+| [custom_racec.json](maps/custom_racec.json) | 地圖 C：12×10 格、最短中心路線 330 mm、限時 60 秒 |
 
-開啟 JSON 後按 **Raw** 儲存；ZIP 按 **Download raw file** 下載。ZIP 已包含這兩張地圖，也提供 JSON 方便日後單獨分享。兩張地圖均保留原始的 14 秒回合時限。
+第一次使用可下載完整分享包；ZIP 在 GitHub 檔案頁按 **Download raw file**，JSON 按 **Raw** 後儲存。若使用 Windows 瀏覽器下載，請將檔案複製進 Ubuntu 的 `~/Downloads`，或替換指令中的下載路徑。
 
-### 1. 首次安裝擴充，只需要一次
+### 1. 首次安裝擴充並加入地圖
 
-將 ZIP 下載到 Ubuntu 的 `~/Downloads`：
+完整分享包下載到 Ubuntu 的 `~/Downloads` 後執行：
 
 ```bash
 cd ~/Downloads
+unzip FlyMaze_Map_Sharing.zip
+cd FlyMaze_Map_Sharing
 unzip FlyMaze_Map_Editor.zip
 python3 FlyMaze_Map_Editor/install_map_editor.py ~/GDG_FlyMaze
+cp maps/custom_racec.json ~/GDG_FlyMaze/maps/
 ```
 
-安裝程式會把必要程式加入原專案、備份原本的地圖載入檔，並放入兩張 JSON。不需要另外下載散裝原始碼或重裝訓練環境。若你已裝過此擴充，可跳過本步。來源版本不同時安裝程式會停止，不會強制覆寫。
+內層擴充 ZIP 會自動安裝地圖 A、B；最後一行另外加入地圖 C。既有擴充已能讀取 C，無須因為加入 C 而更換載入程式。安裝程式會備份原本的地圖載入檔；來源版本不同或已有內容衝突時會停止，不會強制覆寫。
 
-### 2. 檢查要訓練的地圖
+若已安裝相同擴充，可跳過安裝程式，僅複製需要的 JSON 到專案 `maps/`。複製前請確認沒有自己要保留的同名地圖。
+
+如果只下載單獨的 `FlyMaze_Map_Editor.zip`，沿用原本的解壓與安裝指令即可；該 ZIP 仍只包含 A、B，地圖 C 須另外下載並放入 `maps/`。
+
+### 2. 檢查地圖
 
 ```bash
 cd ~/GDG_FlyMaze
 uv run python -m flymaze.map_editor --check maps/custom_race_a.json
 uv run python -m flymaze.map_editor --check maps/custom_raceb.json
+uv run python -m flymaze.map_editor --check maps/custom_racec.json
 ```
 
-### 3. 選一張指定地圖訓練
+檢查通過代表 JSON 格式、通道連通、起點方向與尺度有效，不代表既有模型一定能通關。
+
+### 3. 指定地圖從頭訓練
 
 地圖 A：
 
@@ -127,15 +141,27 @@ uv run flymaze train-ppo \
   --output-directory artifacts/ppo-custom-race-b
 ```
 
-`FLYMAZE_MAP_FILE` 指向實際 JSON，`FLYMAZE_TRAIN_MAP` 必須等於其中的 `map_id`。兩個變數只作用於該次命令及其子程序。這是從頭訓練，不是接續既有 checkpoint。
+地圖 C：
 
-原版程式尚未安裝此擴充時，不會讀取上述兩個變數，仍會使用原本地圖；務必先完成首次安裝。擴充沿用原訓練程式，明確將左彎訓練槽指向你指定的自訂地圖，held-out 地圖維持原樣。
+```bash
+cd ~/GDG_FlyMaze
+FLYMAZE_MAP_FILE="$PWD/maps/custom_racec.json" \
+FLYMAZE_TRAIN_MAP=custom_racec \
+uv run flymaze train-ppo \
+  --config configs/ppo.toml \
+  --output-directory artifacts/ppo-custom-race-c
+```
 
-### 4. 之後分享別張地圖，只需 JSON
+`FLYMAZE_MAP_FILE` 指向 JSON；`FLYMAZE_TRAIN_MAP` 必須等於 JSON 內的 `map_id`。兩個變數只作用於該次命令與子程序。以上指令是從頭訓練，不是接續既有 checkpoint。
+
+未安裝擴充的原版程式不會讀取上述兩個變數，仍會使用原本地圖。擴充將左彎訓練槽指向指定自訂地圖，held-out 地圖維持原樣。
+
+### 4. 之後分享新地圖，只需 JSON
 
 ```bash
 cd ~/GDG_FlyMaze
 cp ~/Downloads/custom_friend.json maps/
+uv run python -m flymaze.map_editor --check maps/custom_friend.json
 
 FLYMAZE_MAP_FILE="$PWD/maps/custom_friend.json" \
 FLYMAZE_TRAIN_MAP=custom_friend \
@@ -144,11 +170,17 @@ uv run flymaze train-ppo \
   --output-directory artifacts/ppo-custom-friend
 ```
 
-請換成實際檔名與 JSON 裡的 `map_id`。只有要調整訓練參數時才需要改 `configs/ppo.toml`。
+請換成實際檔名與 JSON 裡的 `map_id`。只有調整訓練參數時才需要修改 `configs/ppo.toml`。
 
-要編輯地圖可執行 `uv run python -m flymaze.map_editor --no-browser`，開啟終端機顯示的完整網址。完整操作與還原說明在解壓縮 ZIP 的 `FlyMaze_Map_Editor/docs/MAP_EDITOR.md`。
+要編輯地圖：
 
-JSON 格式與路徑連通檢查已通過；完整 FlyGym 模擬與指定地圖的 PPO 訓練仍待 Ubuntu 實測，不保證既有模型能通關。
+```bash
+uv run python -m flymaze.map_editor --no-browser
+```
+
+開啟終端機顯示的完整網址，完成後匯出 JSON 分享。完整分享流程見 [地圖分享說明](docs/MAP_SHARING.md)；編輯器操作與還原方式在擴充 ZIP 的 `FlyMaze_Map_Editor/docs/MAP_EDITOR.md`。
+
+A、B 保留 14 秒、C 保留 60 秒的原始回合限時。2026-11-24 使用內附模型在地圖 B 的 60 秒副本評估 seeds 0、1、2，三次均超時未成功；尚未取得地圖 C 的模型通關結果。本次更新提供地圖與載入支援，不包含新的通關模型。
 
 ## 評估內附模型
 
@@ -329,3 +361,4 @@ uv build
 ```
 
 See [`docs/SPEC.md`](docs/SPEC.md) for the authoritative specification and [`docs/VALIDATION.md`](docs/VALIDATION.md) for release-model evidence and known limitations.
+
