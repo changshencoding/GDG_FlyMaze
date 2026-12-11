@@ -21,6 +21,8 @@ from flymaze.odor import (
 )
 from flymaze.wall_collision import MAZE_WALL_GEOM_GROUP, add_explicit_wall_pairs
 
+MAP_SOURCES: dict[str, dict[str, str]] = {}
+
 if TYPE_CHECKING:
     from flymaze.maps import MazeMapDefinition
 
@@ -109,8 +111,13 @@ def register_environment_maps(registry: dict[str, MazeMapDefinition]) -> None:
     if train_id:
         # Existing scratch PPO and its training evaluation both use this registry slot.
         registry["train_l_left"] = definition
+    map_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    MAP_SOURCES[spec.map_id] = {
+        "path": str(path),
+        "sha256": map_hash,
+    }
     print(
         f"[FlyMaze map] {spec.map_id}: {path} "
-        f"sha256={hashlib.sha256(path.read_bytes()).hexdigest()}",
+        f"sha256={map_hash}",
         file=sys.stderr,
     )

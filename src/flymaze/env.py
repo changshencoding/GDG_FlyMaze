@@ -22,6 +22,7 @@ from flymaze.observation import SevenDimObservation
 from flymaze.obstacle_sensor import ObstacleRaySensor, anatomical_heading
 from flymaze.odor import AntennaOdorSampler
 from flymaze.odor_visualization import add_odor_field_overlay
+from flymaze.scoring import EpisodeScorer
 from flymaze.simulation import FlySimulation, FlyState
 
 FORWARD_VELOCITY_SCALE_MM_PER_S = 15.0
@@ -41,6 +42,7 @@ class FlyMazeEnv(gym.Env[NDArray[np.float32], NDArray[np.float32]]):
         self,
         map_id: str = "train_l_left",
         *,
+        use_map_timeout: bool = True,
         spawn_position_mm: tuple[float, float, float] | None = None,
         spawn_yaw_radians: float = 0.0,
         visualize_odor: bool = False,
@@ -63,6 +65,8 @@ class FlyMazeEnv(gym.Env[NDArray[np.float32], NDArray[np.float32]]):
             high=np.ones(7, dtype=np.float32),
             dtype=np.float32,
         )
+        self.use_map_timeout = use_map_timeout
+        self._scorer: EpisodeScorer | None = None
         self._adapter = FlyMazeActionAdapter()
         self._obstacle_sensor = ObstacleRaySensor()
         self._odor_sampler = AntennaOdorSampler()
@@ -165,6 +169,11 @@ class FlyMazeEnv(gym.Env[NDArray[np.float32], NDArray[np.float32]]):
             self.map_definition.wall_geom_names_by_side,
         )
         self._previous_state = state
+        self._scorer = EpisodeScorer(
+            self.map_definition.topology,
+            (float(state.thorax_position[0]), float(state.thorax_position[1])),
+            quaternion_wxyz_to_yaw(state.thorax_quaternion),
+        )
         self._previous_route_distance = self._route_distance(state)
         self._episode_steps = 0
         self._fallen_steps = 0
@@ -216,11 +225,17 @@ class FlyMazeEnv(gym.Env[NDArray[np.float32], NDArray[np.float32]]):
         fallen = self._fallen_steps >= FALLEN_REQUIRED_STEPS
         terminated = food_latch.success or fallen
         max_steps = round(self.map_definition.timeout_seconds / APPROVED_DECISION_INTERVAL_SECONDS)
-        truncated = self._episode_steps >= max_steps and not terminated
+        truncated = self.use_map_timeout and self._episode_steps >= max_steps and not terminated
+        assert self._scorer is not None
+        self._scorer.observe(
+            (float(state.thorax_position[0]), float(state.thorax_position[1])),
+            quaternion_wxyz_to_yaw(state.thorax_quaternion),
+            wall_contact,
+        )
         observation = self._observation(state, self._previous_state)
         self._previous_state = state
         self._previous_route_distance = route_distance
-        info = {
+        info: dict[str, Any] = {
             "map_id": self.map_definition.map_id,
             "route_distance_mm": route_distance,
             "wall_contact": wall_contact,
@@ -230,7 +245,15 @@ class FlyMazeEnv(gym.Env[NDArray[np.float32], NDArray[np.float32]]):
             "up_z": up_z,
             "episode_steps": self._episode_steps,
         }
+        if terminated or truncated:
+            outcome = "success" if food_latch.success else ("fallen" if fallen else "timeout")
+            info["scorecard"] = self.scorecard(outcome)
         return observation, float(reward), terminated, truncated, info
+
+    def scorecard(self, outcome: str) -> dict[str, Any]:
+        if self._scorer is None:
+            raise RuntimeError("reset must be called before scoring")
+        return self._scorer.report(outcome)
 
     def close(self) -> None:
         if self._simulation is not None:

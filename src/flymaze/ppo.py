@@ -52,7 +52,7 @@ class SymmetricPPOActionWrapper(ActionWrapper[NDArray[np.float32], NDArray[np.fl
 
 
 def _make_training_env() -> SymmetricPPOActionWrapper:
-    return SymmetricPPOActionWrapper(FlyMazeEnv("train_l_left"))
+    return SymmetricPPOActionWrapper(FlyMazeEnv("train_l_left", use_map_timeout=True))
 
 
 def train_ppo(
@@ -103,8 +103,10 @@ def train_ppo(
         "training": asdict(training),
         "actual_transitions": actual_transitions,
         "model_path": str(model_path.with_suffix(".zip")),
-        "train_evaluation": evaluate_agent("train_l_left", adapter, training.evaluation_seeds),
+        "train_evaluation": evaluate_agent(
+            "train_l_left", adapter, training.evaluation_seeds, use_map_timeout=True
+        ),
         "held_out_evaluation": evaluate_agent(
-            "test_straight_unknown", adapter, training.evaluation_seeds
+            "test_straight_unknown", adapter, training.evaluation_seeds, use_map_timeout=True
         ),
     }

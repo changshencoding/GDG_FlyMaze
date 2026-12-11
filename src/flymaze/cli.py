@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import signal
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from flymaze.doctor import environment_report
 from flymaze.evaluation import evaluate_agent
 from flymaze.multitask import train_multitask_ppo
 from flymaze.ppo import SB3AgentAdapter, train_ppo
+from flymaze.reporting import publish_episode_report
 from flymaze.visualization import run_visual_review
 
 
@@ -124,10 +126,28 @@ def _train_multitask_ppo(args: argparse.Namespace) -> int:
 def _evaluate_ppo(args: argparse.Namespace) -> int:
     model_path = Path(args.model_path)
     model = PPO.load(model_path, device="cpu")
-    report = evaluate_agent(args.map_id, SB3AgentAdapter(model), tuple(args.seeds))
+    # Finish the in-flight physics decision before reporting a manual stop.
+    stopped = False
+
+    def request_stop(signum: int, frame: object) -> None:
+        nonlocal stopped
+        stopped = True
+
+    original = signal.signal(signal.SIGINT, request_stop)
+    try:
+        report = evaluate_agent(
+            args.map_id,
+            SB3AgentAdapter(model),
+            tuple(args.seeds),
+            stop_requested=lambda: stopped,
+            progress_every=args.progress_every,
+            use_map_timeout=args.use_map_timeout,
+        )
+    finally:
+        signal.signal(signal.SIGINT, original)
     report["model_path"] = str(model_path)
     report["model_sha256"] = _sha256(model_path)
-    _render_report(report, None if args.output is None else Path(args.output))
+    publish_episode_report(report, args.output)
     return 0
 
 
@@ -144,7 +164,7 @@ def _visualize_ppo(args: argparse.Namespace) -> int:
         odor_stride=args.odor_stride,
         odor_alpha=args.odor_alpha,
     )
-    _render_report(report)
+    publish_episode_report(report, args.output)
     return 0
 
 
@@ -196,7 +216,19 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--model-path", required=True)
     evaluate.add_argument("--map-id", required=True)
     evaluate.add_argument("--seeds", type=int, nargs="+", required=True)
-    evaluate.add_argument("--output")
+    evaluate.add_argument(
+        "--progress-every",
+        type=int,
+        default=0,
+        metavar="STEPS",
+        help="print live progress to stderr every N decisions (0 disables)",
+    )
+    evaluate.add_argument(
+        "--use-map-timeout",
+        action="store_true",
+        help="reproduce the historical time-limited evaluation",
+    )
+    evaluate.add_argument("--output", type=Path, help="destination for the complete JSON report")
     evaluate.set_defaults(handler=_evaluate_ppo)
 
     visualize = subparsers.add_parser("visualize-ppo", help="open the native MuJoCo PPO viewer")
@@ -210,6 +242,7 @@ def build_parser() -> argparse.ArgumentParser:
     visualize.add_argument("--show-odor", action="store_true")
     visualize.add_argument("--odor-stride", type=int, default=4)
     visualize.add_argument("--odor-alpha", type=float, default=0.35)
+    visualize.add_argument("--output", type=Path, help="destination for the complete JSON report")
     visualize.set_defaults(handler=_visualize_ppo)
     return parser
 

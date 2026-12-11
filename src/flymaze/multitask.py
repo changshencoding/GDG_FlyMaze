@@ -48,7 +48,7 @@ def collect_rule_demonstrations(
     actions: list[NDArray[np.float32]] = []
     summaries: list[DemonstrationSummary] = []
     for map_id in map_ids:
-        env = FlyMazeEnv(map_id)
+        env = FlyMazeEnv(map_id, use_map_timeout=True)
         try:
             for seed in seeds:
                 episode_observations: list[NDArray[np.float32]] = []
@@ -78,7 +78,7 @@ def collect_rule_demonstrations(
 
 
 def _make_map_training_env(map_id: str) -> SymmetricPPOActionWrapper:
-    return SymmetricPPOActionWrapper(FlyMazeEnv(map_id))
+    return SymmetricPPOActionWrapper(FlyMazeEnv(map_id, use_map_timeout=True))
 
 
 def _fit_behavior_policy(
@@ -130,7 +130,7 @@ def train_multitask_ppo(
         training.demonstration_seeds,
         training.samples_per_demonstration,
     )
-    base_env = SymmetricPPOActionWrapper(FlyMazeEnv("train_l_left"))
+    base_env = SymmetricPPOActionWrapper(FlyMazeEnv("train_l_left", use_map_timeout=True))
     model = PPO(
         "MlpPolicy",
         base_env,
@@ -193,7 +193,7 @@ def train_multitask_ppo(
     reloaded = PPO.load(final_path, device=hyperparameters.device)
     adapter = SB3AgentAdapter(reloaded)
     evaluations = {
-        map_id: evaluate_agent(map_id, adapter, training.evaluation_seeds)
+        map_id: evaluate_agent(map_id, adapter, training.evaluation_seeds, use_map_timeout=True)
         for map_id in (*MULTITASK_TRAIN_MAP_IDS, "test_straight_unknown")
     }
     return {
